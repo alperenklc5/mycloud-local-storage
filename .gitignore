@@ -16,3 +16,7 @@ backend/uploads/
 .env
 npm-debug.log*
 pm2.log
+# v2 Go sunucu
+server/data/
+server/mycloud
+server/mycloud.exe
