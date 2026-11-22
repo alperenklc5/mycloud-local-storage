@@ -15,6 +15,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -150,6 +151,41 @@ func (s *Service) Warm(clientPath string) {
 			slog.Warn("thumbnail", "path", clientPath, "err", err)
 		}
 	}()
+}
+
+// Prewarm makes grid thumbnails for every photo and video under the root,
+// one at a time, so browsing a folder for the first time is instant.
+// Running one job at a time leaves the other worker free for requests from
+// the app. Files that already have a thumbnail are skipped quickly.
+func (s *Service) Prewarm(ctx context.Context) {
+	start := time.Now()
+	var made, failed, seen int
+	root := s.store.Root()
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil || d.IsDir() || KindOf(p) == KindNone {
+			return nil
+		}
+		seen++
+		rel, _ := filepath.Rel(root, p)
+		client := storage.Clean(filepath.ToSlash(rel))
+		before := time.Now()
+		if _, err := s.Get(ctx, client, SizeThumb); err != nil {
+			if !errors.Is(err, ErrUnsupported) && ctx.Err() == nil {
+				failed++
+			}
+		} else if time.Since(before) > 50*time.Millisecond {
+			made++
+		}
+		if seen%200 == 0 {
+			slog.Info("thumbnail prewarm", "checked", seen, "made", made, "failed", failed)
+		}
+		return nil
+	})
+	slog.Info("thumbnail prewarm done", "checked", seen, "made", made, "failed", failed,
+		"took", time.Since(start).Round(time.Second))
 }
 
 func (s *Service) generate(src, out string, kind Kind, size int) error {

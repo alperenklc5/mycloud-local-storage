@@ -208,3 +208,22 @@ func TestKindOf(t *testing.T) {
 		}
 	}
 }
+
+func TestPrewarm(t *testing.T) {
+	s, store := setup(t)
+	store.Mkdir("/a/b")
+	for _, p := range []string{"/x.jpg", "/a/y.jpg", "/a/b/z.jpg"} {
+		os.WriteFile(store.Resolve(p), jpegBytes(t, halves(64, 32), 0), 0o644)
+	}
+	os.WriteFile(store.Resolve("/a/notes.txt"), []byte("x"), 0o644)
+	s.Prewarm(context.Background())
+	for _, p := range []string{"/x.jpg", "/a/y.jpg", "/a/b/z.jpg"} {
+		f, err := s.Get(context.Background(), p, SizeThumb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := os.Stat(f); st == nil || st.Size() == 0 {
+			t.Fatalf("%s not prewarmed", p)
+		}
+	}
+}

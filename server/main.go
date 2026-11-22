@@ -9,6 +9,7 @@
 //	MYCLOUD_MAX_UPLOAD  max upload size in bytes  (default 50 GiB)
 //	MYCLOUD_FILES       folder with the user's files (default <data>/files)
 //	MYCLOUD_LEGACY_HIDDEN  the old Node app's hidden.json, kept hidden
+//	MYCLOUD_PREWARM     "0" disables making all thumbnails at startup
 package main
 
 import (
@@ -87,6 +88,10 @@ func main() {
 			}
 		}
 	}()
+
+	if os.Getenv("MYCLOUD_PREWARM") != "0" {
+		go th.Prewarm(ctx)
+	}
 
 	go func() {
 		slog.Info("mycloud listening", "addr", addr, "data", store.Root())
