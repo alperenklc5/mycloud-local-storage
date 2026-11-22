@@ -53,9 +53,11 @@ class _MyCloudAppState extends State<MyCloudApp> {
     }
     final api = ApiClient(url, token);
     final dir = await getApplicationSupportDirectory();
+    final tmp = await getTemporaryDirectory();
     final tm = await TransferManager.load(
       api,
       File(p.join(dir.path, 'transfers.json')),
+      tempDir: Directory(p.join(tmp.path, 'picked')),
     );
     final cacheDir = await getApplicationCacheDirectory();
     final thumbs = ThumbCache(api, Directory(p.join(cacheDir.path, 'thumbs')));

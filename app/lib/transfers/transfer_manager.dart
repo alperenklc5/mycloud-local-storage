@@ -71,13 +71,26 @@ class TransferManager extends ChangeNotifier {
   static const _maxAttempts = 6;
   static const _tick = Duration(milliseconds: 500);
 
-  TransferManager(this.api, {this.stateFile, this.maxConcurrent = 3});
+  /// Folder for copies of picked files (Android hands out content:// URIs,
+  /// not paths). Uploads from here are deleted once done or canceled.
+  final Directory? tempDir;
+
+  TransferManager(
+    this.api, {
+    this.stateFile,
+    this.maxConcurrent = 3,
+    this.tempDir,
+  });
 
   /// Fires once for every transfer that finishes successfully.
   Stream<Transfer> get completed => _completed.stream;
 
-  static Future<TransferManager> load(ApiClient api, File stateFile) async {
-    final m = TransferManager(api, stateFile: stateFile);
+  static Future<TransferManager> load(
+    ApiClient api,
+    File stateFile, {
+    Directory? tempDir,
+  }) async {
+    final m = TransferManager(api, stateFile: stateFile, tempDir: tempDir);
     try {
       if (await stateFile.exists()) {
         final list = jsonDecode(await stateFile.readAsString()) as List;
@@ -312,6 +325,7 @@ class TransferManager extends ChangeNotifier {
       t.status = TransferStatus.done;
       t.transferred = t.size;
       t.finishedAt = DateTime.now();
+      _dropTempCopy(t);
       if (!_completed.isClosed) _completed.add(t);
     } catch (e) {
       if (job.stopAs == TransferStatus.canceled) {
@@ -348,8 +362,18 @@ class TransferManager extends ChangeNotifier {
     _changed();
   }
 
+  /// Deletes the cache copy behind an upload, if it is one.
+  void _dropTempCopy(Transfer t) {
+    final dir = tempDir;
+    if (dir == null || t.kind != TransferKind.upload) return;
+    if (p.isWithin(dir.path, t.localPath)) {
+      File(t.localPath).delete().then((_) {}, onError: (_) {});
+    }
+  }
+
   void _finalizeCancel(Transfer t) {
     t.status = TransferStatus.canceled;
+    _dropTempCopy(t);
     if (t.kind == TransferKind.upload && t.uploadUrl != null) {
       _deleteUpload(t.uploadUrl!); // free the partial file on the server
     } else if (t.kind == TransferKind.download) {

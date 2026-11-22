@@ -59,8 +59,11 @@ class FakeApi extends ApiClient {
   }
 }
 
-Future<FakeApi> pump(WidgetTester tester) async {
-  tester.view.physicalSize = const Size(1400, 900);
+Future<FakeApi> pump(
+  WidgetTester tester, {
+  Size size = const Size(1400, 900),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final api = FakeApi();
@@ -186,5 +189,28 @@ void main() {
     await tester.tap(find.text('Gizlileri göster'));
     await tester.pumpAndSettle();
     expect(find.text('Gizli'), findsOneWidget);
+  });
+
+  testWidgets('phone size: selection bar fits and back goes up a folder', (
+    tester,
+  ) async {
+    await pump(tester, size: const Size(360, 780));
+    await tester.longPress(find.text('a.txt'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 seçildi'), findsOneWidget);
+    expect(tester.takeException(), isNull); // no layout overflow
+
+    // Back clears the selection first...
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('seçildi'), findsNothing);
+
+    // ...then goes up from a subfolder instead of closing the app.
+    await tester.tap(find.text('Arşiv'));
+    await tester.pumpAndSettle();
+    expect(find.text('a.txt'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('a.txt'), findsOneWidget);
   });
 }

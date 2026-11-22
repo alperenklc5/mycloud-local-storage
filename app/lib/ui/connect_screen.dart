@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
+import 'pair.dart';
 
 /// Asks for the server address and token, and checks them before saving.
 class ConnectScreen extends StatefulWidget {
@@ -10,7 +13,7 @@ class ConnectScreen extends StatefulWidget {
 
   const ConnectScreen({
     super.key,
-    this.initialUrl = 'http://localhost:8080',
+    this.initialUrl = '',
     this.initialToken = '',
     required this.onConnected,
   });
@@ -45,13 +48,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  Future<void> _scan() async {
+    final res = await Navigator.of(context).push<(String, String)>(
+      MaterialPageRoute(builder: (_) => const ScanPairPage()),
+    );
+    if (res == null) return;
+    _url.text = res.$1;
+    _token.text = res.$2;
+    await _connect();
+  }
+
+  bool get _hasCamera => Platform.isAndroid || Platform.isIOS;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -69,6 +84,21 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 24),
+                if (_hasCamera) ...[
+                  FilledButton.tonalIcon(
+                    onPressed: _busy ? null : _scan,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('QR kodu tara'),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Bilgisayardaki MyCloud: menü → "Telefonu bağla". '
+                    'Ya da bilgileri elle gir:',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 TextField(
                   controller: _url,
                   decoration: const InputDecoration(

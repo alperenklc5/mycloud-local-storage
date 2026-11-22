@@ -176,4 +176,16 @@ void main() {
     tm.dispose();
     bad.close();
   });
+
+  test('cache copies of picked files are deleted after upload', () async {
+    final temp = Directory('${tmp.path}/picked')..createSync();
+    final copy = File('${temp.path}/kopya.jpg')..writeAsBytesSync([1, 2, 3]);
+    final keep = makeFile('kalsin.jpg', 3);
+    final tm = TransferManager(api, tempDir: temp);
+    await tm.addUploads([copy.path, keep.path], '/Temp');
+    await waitFor(() => tm.summary.done == 2);
+    await waitFor(() => !copy.existsSync());
+    expect(keep.existsSync(), isTrue); // the user's own files are never touched
+    tm.dispose();
+  });
 }

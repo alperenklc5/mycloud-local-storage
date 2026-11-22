@@ -13,6 +13,7 @@ import '../transfers/transfer.dart';
 import '../transfers/transfer_manager.dart';
 import 'entry_tile.dart';
 import 'media_viewer.dart';
+import 'pair.dart';
 import 'transfers_panel.dart';
 
 /// Items copied or cut, waiting to be pasted into another folder.
@@ -207,10 +208,36 @@ class _HomeScreenState extends State<HomeScreen> {
   // --------------------------------------------------------------- actions
 
   Future<void> _pickAndUpload() async {
-    final res = await FilePicker.platform.pickFiles(allowMultiple: true);
-    final paths = res?.files.map((f) => f.path).whereType<String>().toList();
-    if (paths == null || paths.isEmpty) return;
-    await _enqueue(paths);
+    final picked = await FilePicker.pickFiles();
+    if (picked.isEmpty) return;
+    final paths = <String>[];
+    final copies = picked.where((f) => f.path == null).toList();
+    if (copies.isNotEmpty) setState(() => _busy = true);
+    try {
+      for (final f in picked) {
+        final path = f.path;
+        if (path != null) {
+          paths.add(path);
+        } else if (tm.tempDir != null) {
+          // Android gives content:// URIs; copy them so the upload can be
+          // resumed later from a real file.
+          final dir = Directory(
+            '${tm.tempDir!.path}/${DateTime.now().microsecondsSinceEpoch}',
+          );
+          await dir.create(recursive: true);
+          final dest = File('${dir.path}/${f.name}');
+          final sink = dest.openWrite();
+          await sink.addStream(f.xFile.openRead());
+          await sink.close();
+          paths.add(dest.path);
+        }
+      }
+    } catch (e) {
+      _toast('Dosya okunamadı: $e');
+    } finally {
+      if (mounted && copies.isNotEmpty) setState(() => _busy = false);
+    }
+    if (paths.isNotEmpty) await _enqueue(paths);
   }
 
   Future<void> _enqueue(List<String> paths) async {
@@ -641,65 +668,83 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = _wide;
-    return CallbackShortcuts(
-      bindings: _shortcuts,
-      child: Focus(
-        focusNode: _focus,
-        autofocus: true,
-        child: Scaffold(
-          key: _scaffold,
-          appBar: _selected.isEmpty ? _browseBar(wide) : _selectionBar(),
-          endDrawer: wide
-              ? null
-              : Drawer(
-                  width: MediaQuery.sizeOf(context).width * 0.92,
-                  child: SafeArea(
-                    child: TransfersPanel(
-                      manager: tm,
-                      onClose: () => Navigator.of(context).pop(),
+    // Android back button: first clear the selection, then go up a folder,
+    // and only leave the app from the top folder.
+    return PopScope(
+      canPop: _path == '/' && _selected.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_selected.isNotEmpty) {
+          _clearSelection();
+        } else if (_path != '/') {
+          _open(_parent);
+        }
+      },
+      child: CallbackShortcuts(
+        bindings: _shortcuts,
+        child: Focus(
+          focusNode: _focus,
+          autofocus: true,
+          child: Scaffold(
+            key: _scaffold,
+            appBar: _selected.isEmpty ? _browseBar(wide) : _selectionBar(),
+            endDrawer: wide
+                ? null
+                : Drawer(
+                    width: MediaQuery.sizeOf(context).width * 0.92,
+                    child: SafeArea(
+                      child: TransfersPanel(
+                        manager: tm,
+                        onClose: () => Navigator.of(context).pop(),
+                      ),
                     ),
                   ),
-                ),
-          floatingActionButton: _selected.isEmpty
-              ? FloatingActionButton.extended(
-                  onPressed: _pickAndUpload,
-                  icon: const Icon(Icons.upload),
-                  label: const Text('Yükle'),
-                )
-              : null,
-          bottomNavigationBar: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_clip != null) _pasteBar(),
-              if (!wide) TransfersBar(manager: tm, onTap: _showTransfers),
-            ],
-          ),
-          body: Column(
-            children: [
-              if (_busy) const LinearProgressIndicator(minHeight: 2),
-              Expanded(
-                child: Row(
-                  children: [
-                    Expanded(child: _dropZone(_body())),
-                    if (wide && _panelOpen) ...[
-                      const VerticalDivider(width: 1),
-                      SizedBox(
-                        width: 380,
-                        child: TransfersPanel(
-                          manager: tm,
-                          onClose: () => setState(() => _panelOpen = false),
+            floatingActionButton: _selected.isEmpty
+                ? FloatingActionButton.extended(
+                    onPressed: _pickAndUpload,
+                    icon: const Icon(Icons.upload),
+                    label: const Text('Yükle'),
+                  )
+                : null,
+            bottomNavigationBar: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_clip != null) _pasteBar(),
+                if (!wide) TransfersBar(manager: tm, onTap: _showTransfers),
+              ],
+            ),
+            body: Column(
+              children: [
+                if (_busy) const LinearProgressIndicator(minHeight: 2),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Expanded(child: _dropZone(_body())),
+                      if (wide && _panelOpen) ...[
+                        const VerticalDivider(width: 1),
+                        SizedBox(
+                          width: 380,
+                          child: TransfersPanel(
+                            manager: tm,
+                            onClose: () => setState(() => _panelOpen = false),
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  bool get _narrow => MediaQuery.sizeOf(context).width < 600;
+
+  bool get _isDesktop =>
+      Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
   PreferredSizeWidget _browseBar(bool wide) {
     return AppBar(
@@ -717,11 +762,12 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: Icon(_grid ? Icons.view_list : Icons.grid_view),
           onPressed: () => setState(() => _grid = !_grid),
         ),
-        IconButton(
-          tooltip: 'Yeni klasör',
-          icon: const Icon(Icons.create_new_folder_outlined),
-          onPressed: _newFolder,
-        ),
+        if (!_narrow)
+          IconButton(
+            tooltip: 'Yeni klasör',
+            icon: const Icon(Icons.create_new_folder_outlined),
+            onPressed: _newFolder,
+          ),
         TransfersButton(
           manager: tm,
           onPressed: wide
@@ -732,6 +778,8 @@ class _HomeScreenState extends State<HomeScreen> {
           onSelected: (v) {
             if (v == 'disconnect') {
               widget.onDisconnect();
+            } else if (v == 'pair') {
+              showPairDialog(context, api.baseUrl.toString(), api.token);
             } else if (v is _Act) {
               _do(v, const []);
             }
@@ -739,6 +787,11 @@ class _HomeScreenState extends State<HomeScreen> {
           itemBuilder: (_) => [
             ..._folderMenu(),
             const PopupMenuDivider(),
+            if (_isDesktop)
+              const PopupMenuItem(
+                value: 'pair',
+                child: Text('Telefonu bağla (QR)'),
+              ),
             const PopupMenuItem(
               value: 'disconnect',
               child: Text('Sunucu değiştir'),
@@ -761,38 +814,68 @@ class _HomeScreenState extends State<HomeScreen> {
         onPressed: _clearSelection,
       ),
       title: Text('${_selected.length} seçildi'),
-      actions: [
-        IconButton(
-          tooltip: 'Tümünü seç (Ctrl+A)',
-          icon: const Icon(Icons.select_all),
-          onPressed: _selectAll,
-        ),
-        IconButton(
-          tooltip: 'İndir',
-          icon: const Icon(Icons.download),
-          onPressed: () => _download(items),
-        ),
-        IconButton(
-          tooltip: 'Kopyala (Ctrl+C)',
-          icon: const Icon(Icons.copy),
-          onPressed: () => _copy(items, cut: false),
-        ),
-        IconButton(
-          tooltip: 'Kes / taşı (Ctrl+X)',
-          icon: const Icon(Icons.content_cut),
-          onPressed: () => _copy(items, cut: true),
-        ),
-        IconButton(
-          tooltip: allHidden ? 'Göster' : 'Gizle',
-          icon: Icon(allHidden ? Icons.visibility : Icons.visibility_off),
-          onPressed: () => _setHidden(items, !allHidden),
-        ),
-        IconButton(
-          tooltip: 'Sil (Del)',
-          icon: Icon(Icons.delete_outline, color: scheme.error),
-          onPressed: () => _delete(items),
-        ),
-      ],
+      actions: _narrow
+          ? [
+              IconButton(
+                tooltip: 'İndir',
+                icon: const Icon(Icons.download),
+                onPressed: () => _download(items),
+              ),
+              IconButton(
+                tooltip: 'Sil',
+                icon: Icon(Icons.delete_outline, color: scheme.error),
+                onPressed: () => _delete(items),
+              ),
+              PopupMenuButton<_Act>(
+                onSelected: (a) => _do(a, items),
+                itemBuilder: (_) => [
+                  _item(_Act.selectAll, Icons.select_all, 'Tümünü seç'),
+                  _item(_Act.copy, Icons.copy, 'Kopyala'),
+                  _item(_Act.cut, Icons.content_cut, 'Kes (taşı)'),
+                  allHidden
+                      ? _item(_Act.unhide, Icons.visibility, 'Göster')
+                      : _item(_Act.hide, Icons.visibility_off, 'Gizle'),
+                  if (items.length == 1)
+                    _item(
+                      _Act.rename,
+                      Icons.drive_file_rename_outline,
+                      'Yeniden adlandır',
+                    ),
+                ],
+              ),
+            ]
+          : [
+              IconButton(
+                tooltip: 'Tümünü seç (Ctrl+A)',
+                icon: const Icon(Icons.select_all),
+                onPressed: _selectAll,
+              ),
+              IconButton(
+                tooltip: 'İndir',
+                icon: const Icon(Icons.download),
+                onPressed: () => _download(items),
+              ),
+              IconButton(
+                tooltip: 'Kopyala (Ctrl+C)',
+                icon: const Icon(Icons.copy),
+                onPressed: () => _copy(items, cut: false),
+              ),
+              IconButton(
+                tooltip: 'Kes / taşı (Ctrl+X)',
+                icon: const Icon(Icons.content_cut),
+                onPressed: () => _copy(items, cut: true),
+              ),
+              IconButton(
+                tooltip: allHidden ? 'Göster' : 'Gizle',
+                icon: Icon(allHidden ? Icons.visibility : Icons.visibility_off),
+                onPressed: () => _setHidden(items, !allHidden),
+              ),
+              IconButton(
+                tooltip: 'Sil (Del)',
+                icon: Icon(Icons.delete_outline, color: scheme.error),
+                onPressed: () => _delete(items),
+              ),
+            ],
     );
   }
 
@@ -825,7 +908,7 @@ class _HomeScreenState extends State<HomeScreen> {
               FilledButton.icon(
                 onPressed: _busy ? null : () => _paste(),
                 icon: const Icon(Icons.content_paste),
-                label: const Text('Buraya yapıştır'),
+                label: Text(_narrow ? 'Yapıştır' : 'Buraya yapıştır'),
               ),
             ],
           ),
@@ -840,18 +923,11 @@ class _HomeScreenState extends State<HomeScreen> {
       return child;
     }
     return DropTarget(
-      onEnter: (_) => setState(() => _dragging = true),
-      onLeave: () => setState(() => _dragging = false),
-      onDrop: (d) async {
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (d) async {
         setState(() => _dragging = false);
-        final paths = [
-          for (final item in d.items)
-            if (item case DropFileItem(:final localPath?))
-              localPath
-            else if (item case DropDirectoryItem(:final localPath?))
-              localPath,
-        ];
-        await _enqueue(paths);
+        await _enqueue(d.files.map((f) => f.path).toList());
       },
       child: Stack(
         children: [
