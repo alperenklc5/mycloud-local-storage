@@ -371,7 +371,11 @@ class _VideoPageState extends State<_VideoPage> {
     }
     return Stack(
       children: [
-        Video(controller: c, controls: AdaptiveVideoControls),
+        // Keep the seek bar above Android's navigation bar (apps draw
+        // edge-to-edge by default on Android 15+).
+        SafeArea(
+          child: Video(controller: c, controls: AdaptiveVideoControls),
+        ),
         if (_error != null)
           Center(
             child: Container(
