@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"mycloud/server/internal/storage"
+	"mycloud/server/internal/thumbs"
 	"mycloud/server/internal/upload"
 )
 
@@ -36,7 +39,11 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(store, up, token))
+	th, err := thumbs.New(store, filepath.Join(dir, ".thumbs"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(store, up, th, token))
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, store: store, dir: dir}
 }
@@ -221,5 +228,57 @@ func TestDeleteAndMove(t *testing.T) {
 	resp = e.do(t, "DELETE", "/api/files?path=/", nil, nil)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("delete root: got %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestThumbEndpoint(t *testing.T) {
+	e := setup(t)
+	img := image.NewRGBA(image.Rect(0, 0, 600, 400))
+	f, _ := os.Create(e.store.Resolve("/foto.png"))
+	png.Encode(f, img)
+	f.Close()
+	os.WriteFile(e.store.Resolve("/not.txt"), []byte("x"), 0o644)
+
+	resp := e.do(t, "GET", "/api/thumb?path=/foto.png", nil, nil)
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("thumb: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	resp = e.do(t, "GET", "/api/thumb?path=/foto.png&size=preview", nil, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("preview: %d", resp.StatusCode)
+	}
+	if resp = e.do(t, "GET", "/api/thumb?path=/not.txt", nil, nil); resp.StatusCode != 415 {
+		t.Fatalf("txt: got %d, want 415", resp.StatusCode)
+	}
+	if resp = e.do(t, "GET", "/api/thumb?path=/yok.png", nil, nil); resp.StatusCode != 404 {
+		t.Fatalf("missing: got %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestCopyAndHideEndpoints(t *testing.T) {
+	e := setup(t)
+	e.store.Mkdir("/Hedef")
+	os.WriteFile(e.store.Resolve("/a.txt"), []byte("1"), 0o644)
+
+	resp := e.do(t, "POST", "/api/files/copy", strings.NewReader(`{"from":"/a.txt","toDir":"/Hedef"}`), nil)
+	var out struct{ Path string }
+	json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode != 201 || out.Path != "/Hedef/a.txt" {
+		t.Fatalf("copy: %d %q", resp.StatusCode, out.Path)
+	}
+
+	resp = e.do(t, "POST", "/api/files/hide", strings.NewReader(`{"path":"/Hedef","hidden":true}`), nil)
+	json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode != 200 || out.Path != "/.Hedef" {
+		t.Fatalf("hide: %d %q", resp.StatusCode, out.Path)
+	}
+	var list struct{ Entries []storage.Entry }
+	json.NewDecoder(e.do(t, "GET", "/api/files?path=/", nil, nil).Body).Decode(&list)
+	if len(list.Entries) != 1 {
+		t.Fatalf("hidden folder listed: %+v", list.Entries)
+	}
+	json.NewDecoder(e.do(t, "GET", "/api/files?path=/&hidden=1", nil, nil).Body).Decode(&list)
+	if len(list.Entries) != 2 {
+		t.Fatalf("hidden=1 should include it: %+v", list.Entries)
 	}
 }

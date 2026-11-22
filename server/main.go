@@ -7,6 +7,8 @@
 //	MYCLOUD_DATA        data directory            (default "./data")
 //	MYCLOUD_TOKEN       API token; empty = no auth (only for local testing)
 //	MYCLOUD_MAX_UPLOAD  max upload size in bytes  (default 50 GiB)
+//	MYCLOUD_FILES       folder with the user's files (default <data>/files)
+//	MYCLOUD_LEGACY_HIDDEN  the old Node app's hidden.json, kept hidden
 package main
 
 import (
@@ -23,6 +25,7 @@ import (
 
 	"mycloud/server/internal/api"
 	"mycloud/server/internal/storage"
+	"mycloud/server/internal/thumbs"
 	"mycloud/server/internal/upload"
 )
 
@@ -35,16 +38,25 @@ func main() {
 		fatal("invalid MYCLOUD_MAX_UPLOAD", err)
 	}
 
-	store, err := storage.New(filepath.Join(dataDir, "files"))
+	store, err := storage.New(env("MYCLOUD_FILES", filepath.Join(dataDir, "files")))
 	if err != nil {
 		fatal("open storage", err)
+	}
+	if f := os.Getenv("MYCLOUD_LEGACY_HIDDEN"); f != "" {
+		store.UseLegacyHidden(f)
+		slog.Info("honouring legacy hidden list", "file", f)
 	}
 	uploads, err := upload.New(filepath.Join(dataDir, ".uploads"), store, maxUpload)
 	if err != nil {
 		fatal("open upload dir", err)
 	}
+	th, err := thumbs.New(store, filepath.Join(dataDir, ".thumbs"), 2)
+	if err != nil {
+		fatal("open thumbnail cache", err)
+	}
 	uploads.OnComplete = func(clientPath, _ string) {
 		slog.Info("upload complete", "path", clientPath)
+		th.Warm(clientPath)
 	}
 
 	if token == "" {
@@ -53,7 +65,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(store, uploads, token),
+		Handler:           api.New(store, uploads, th, token),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		// No Read/WriteTimeout: large uploads and downloads can take hours.

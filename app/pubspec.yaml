@@ -1,0 +1,29 @@
+name: mycloud
+description: "MyCloud masaüstü ve mobil istemcisi"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  crypto: ^3.0.8
+  desktop_drop: ^0.9.2
+  file_picker: ^7.0.2
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  media_kit: ^1.2.6
+  media_kit_libs_video: ^1.0.7
+  media_kit_video: ^2.0.1
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  shared_preferences: ^2.5.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

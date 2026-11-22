@@ -12,17 +12,19 @@ import (
 	"time"
 
 	"mycloud/server/internal/storage"
+	"mycloud/server/internal/thumbs"
 	"mycloud/server/internal/upload"
 )
 
 type Server struct {
 	store   *storage.Store
 	uploads *upload.Handler
+	thumbs  *thumbs.Service
 	token   string
 }
 
-func New(store *storage.Store, uploads *upload.Handler, token string) http.Handler {
-	s := &Server{store: store, uploads: uploads, token: token}
+func New(store *storage.Store, uploads *upload.Handler, th *thumbs.Service, token string) http.Handler {
+	s := &Server{store: store, uploads: uploads, thumbs: th, token: token}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", s.health)
@@ -30,8 +32,11 @@ func New(store *storage.Store, uploads *upload.Handler, token string) http.Handl
 	mux.HandleFunc("GET /api/files", s.list)
 	mux.HandleFunc("DELETE /api/files", s.delete)
 	mux.HandleFunc("POST /api/files/move", s.move)
+	mux.HandleFunc("POST /api/files/copy", s.copy)
+	mux.HandleFunc("POST /api/files/hide", s.hide)
 	mux.HandleFunc("POST /api/folders", s.mkdir)
 	mux.HandleFunc("GET /api/download", s.download)
+	mux.HandleFunc("GET /api/thumb", s.thumb)
 
 	mux.HandleFunc("OPTIONS /api/uploads", uploads.Options)
 	mux.HandleFunc("POST /api/uploads", uploads.Create)
@@ -67,7 +72,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
-	entries, err := s.store.List(p)
+	entries, err := s.store.List(p, r.URL.Query().Get("hidden") == "1")
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -93,6 +98,35 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) copy(w http.ResponseWriter, r *http.Request) {
+	var body struct{ From, ToDir string }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	p, err := s.store.Copy(body.From, body.ToDir)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"path": p})
+}
+
+func (s *Server) hide(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path   string
+		Hidden bool
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	p, err := s.store.SetHidden(body.Path, body.Hidden)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"path": p})
 }
 
 func (s *Server) mkdir(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +160,32 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename*=UTF-8''`+urlEscape(info.Name()))
 	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+// thumb serves a cached JPEG preview. size=thumb (grid) or size=preview
+// (full screen). Previews are keyed by the file's mtime, so clients may
+// cache them for as long as the file is unchanged.
+func (s *Server) thumb(w http.ResponseWriter, r *http.Request) {
+	size := thumbs.SizeThumb
+	if r.URL.Query().Get("size") == "preview" {
+		size = thumbs.SizePreview
+	}
+	p, err := s.thumbs.Get(r.Context(), r.URL.Query().Get("path"), size)
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	case errors.Is(err, thumbs.ErrUnsupported):
+		writeError(w, http.StatusUnsupportedMediaType, "no preview for this file")
+		return
+	case err != nil:
+		slog.Warn("thumbnail failed", "path", r.URL.Query().Get("path"), "err", err)
+		writeError(w, http.StatusUnprocessableEntity, "could not make a preview")
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Content-Type", "image/jpeg")
+	http.ServeFile(w, r, p)
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
