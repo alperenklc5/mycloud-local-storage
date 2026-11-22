@@ -174,6 +174,10 @@ func TestUnsupportedAndMissing(t *testing.T) {
 	if _, err := s.Get(context.Background(), "/yok.jpg", SizeThumb); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("missing: got %v", err)
 	}
+	os.WriteFile(store.Resolve("/bos.jpg"), nil, 0o644)
+	if _, err := s.Get(context.Background(), "/bos.jpg", SizeThumb); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("empty file: got %v, want ErrUnsupported", err)
+	}
 	os.WriteFile(store.Resolve("/bozuk.jpg"), []byte("not really a jpeg"), 0o644)
 	if _, err := s.Get(context.Background(), "/bozuk.jpg", SizeThumb); err == nil {
 		t.Error("corrupt image should fail")

@@ -103,6 +103,9 @@ func (s *Service) Get(ctx context.Context, clientPath string, size int) (string,
 	if err != nil || st.IsDir() {
 		return "", storage.ErrNotFound
 	}
+	if st.Size() == 0 {
+		return "", ErrUnsupported // e.g. empty ".trashed-*" files from Android backups
+	}
 	kind := KindOf(src)
 	needsFFmpeg := kind == KindVideo || ffImgExts[strings.ToLower(filepath.Ext(src))]
 	if kind == KindNone || (needsFFmpeg && s.ffmpeg == "") {
@@ -175,6 +178,9 @@ func (s *Service) Prewarm(ctx context.Context) {
 		if _, err := s.Get(ctx, client, SizeThumb); err != nil {
 			if !errors.Is(err, ErrUnsupported) && ctx.Err() == nil {
 				failed++
+				if failed <= 100 {
+					slog.Warn("thumbnail prewarm failed", "path", client, "err", err)
+				}
 			}
 		} else if time.Since(before) > 50*time.Millisecond {
 			made++
