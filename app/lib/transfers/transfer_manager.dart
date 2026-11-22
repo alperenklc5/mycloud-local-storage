@@ -154,15 +154,22 @@ class TransferManager extends ChangeNotifier {
 
   // ---------------------------------------------------------------- actions
 
-  Future<void> addUploads(List<String> localPaths, String remoteDir) async {
-    for (final path in localPaths) {
+  /// Queues uploads into [remoteDir]. [names] optionally gives the name to
+  /// store each file under (default: the local file name).
+  Future<void> addUploads(
+    List<String> localPaths,
+    String remoteDir, {
+    List<String>? names,
+  }) async {
+    for (var i = 0; i < localPaths.length; i++) {
+      final path = localPaths[i];
       final f = File(path);
       if (!await f.exists()) continue;
       transfers.add(
         Transfer(
           id: _newId(),
           kind: TransferKind.upload,
-          name: p.basename(path),
+          name: names?[i] ?? p.basename(path),
           localPath: path,
           remotePath: remoteDir,
           size: await f.length(),

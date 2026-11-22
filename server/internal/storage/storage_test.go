@@ -230,3 +230,26 @@ func TestLegacyHiddenList(t *testing.T) {
 		t.Fatalf("list after unhide+delete: %s", b)
 	}
 }
+
+func TestTree(t *testing.T) {
+	s := newStore(t)
+	s.Mkdir("/Yedek/DCIM/Camera")
+	os.WriteFile(s.Resolve("/Yedek/DCIM/Camera/a.jpg"), []byte("123"), 0o644)
+	os.WriteFile(s.Resolve("/Yedek/.gizli.jpg"), []byte("1"), 0o644)
+	os.WriteFile(s.Resolve("/disarida.jpg"), []byte("1"), 0o644)
+
+	files, err := s.Tree("/Yedek")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, f := range files {
+		got[f.Path] = f.Size
+	}
+	if len(got) != 2 || got["/Yedek/DCIM/Camera/a.jpg"] != 3 || got["/Yedek/.gizli.jpg"] != 1 {
+		t.Fatalf("tree: %v", got)
+	}
+	if files, err := s.Tree("/Yok"); err != nil || len(files) != 0 {
+		t.Fatalf("missing folder: %v %v", files, err)
+	}
+}

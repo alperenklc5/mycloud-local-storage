@@ -234,6 +234,38 @@ func (s *Store) Move(from, to string) error {
 	return s.updateLegacy(from, to) // a hidden folder stays hidden
 }
 
+// TreeFile is one file in a recursive listing.
+type TreeFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// Tree lists every file under p, hidden ones included. A missing folder
+// gives an empty list, which is what a first phone backup expects.
+func (s *Store) Tree(p string) ([]TreeFile, error) {
+	root := s.Resolve(p)
+	out := []TreeFile{}
+	err := filepath.WalkDir(root, func(fp string, d os.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		rel, _ := filepath.Rel(s.root, fp)
+		out = append(out, TreeFile{Path: Clean(filepath.ToSlash(rel)), Size: info.Size()})
+		return nil
+	})
+	return out, err
+}
+
 func sortKey(name string) string {
 	return strings.ToLower(strings.TrimPrefix(name, "."))
 }

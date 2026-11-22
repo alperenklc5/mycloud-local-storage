@@ -99,6 +99,14 @@ class ApiClient {
   Future<void> move(String from, String to) =>
       _send('POST', 'api/files/move', json: {'from': from, 'to': to});
 
+  /// Every file path under [path] (recursive), for backup dedupe.
+  Future<List<String>> tree(String path) async {
+    final body = await _send('GET', 'api/files/tree', query: {'path': path});
+    return (jsonDecode(body)['files'] as List)
+        .map((f) => (f as Map<String, dynamic>)['path'] as String)
+        .toList();
+  }
+
   /// Copies a file or folder into [toDir]; returns the new path.
   Future<String> copy(String from, String toDir) async {
     final body = await _send(

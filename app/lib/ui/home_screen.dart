@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../api/client.dart';
+import '../backup/backup_service.dart';
 import '../media/media.dart';
 import '../transfers/transfer.dart';
 import '../transfers/transfer_manager.dart';
 import 'entry_tile.dart';
+import 'backup_screen.dart';
 import 'media_viewer.dart';
 import 'pair.dart';
 import 'transfers_panel.dart';
@@ -52,6 +54,9 @@ class HomeScreen extends StatefulWidget {
   final ThumbCache thumbs;
   final VoidCallback onDisconnect;
 
+  /// Phone backup; null on desktop.
+  final BackupService? backup;
+
   /// Desktop drag-and-drop; off in widget tests (no native plugin there).
   final bool enableDrop;
 
@@ -62,6 +67,7 @@ class HomeScreen extends StatefulWidget {
     required this.thumbs,
     required this.onDisconnect,
     this.enableDrop = true,
+    this.backup,
   });
 
   @override
@@ -86,6 +92,7 @@ class _HomeScreenState extends State<HomeScreen> {
   _Clipboard? _clip;
 
   StreamSubscription<Transfer>? _sub;
+  AppLifecycleListener? _lifecycle;
   Timer? _refreshDebounce;
 
   ApiClient get api => widget.api;
@@ -96,6 +103,12 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _load();
+    // Phone backup: check for new photos on start and whenever the app
+    // comes back to the foreground (at most every 15 minutes).
+    widget.backup?.maybeRun();
+    _lifecycle = AppLifecycleListener(
+      onResume: () => widget.backup?.maybeRun(),
+    );
     // Refresh the listing when uploads into the current folder finish,
     // batched so 50 photos cause a few refreshes, not 50.
     _sub = tm.completed.listen((t) {
@@ -112,6 +125,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _sub?.cancel();
+    _lifecycle?.dispose();
     _refreshDebounce?.cancel();
     _focus.dispose();
     super.dispose();
@@ -741,6 +755,22 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openBackup() {
+    final b = widget.backup;
+    if (b == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => BackupScreen(
+          backup: b,
+          onShowTransfers: () {
+            Navigator.of(ctx).pop();
+            _showTransfers();
+          },
+        ),
+      ),
+    );
+  }
+
   bool get _narrow => MediaQuery.sizeOf(context).width < 600;
 
   bool get _isDesktop =>
@@ -778,6 +808,8 @@ class _HomeScreenState extends State<HomeScreen> {
           onSelected: (v) {
             if (v == 'disconnect') {
               widget.onDisconnect();
+            } else if (v == 'backup') {
+              _openBackup();
             } else if (v == 'pair') {
               showPairDialog(context, api.baseUrl.toString(), api.token);
             } else if (v is _Act) {
@@ -787,6 +819,11 @@ class _HomeScreenState extends State<HomeScreen> {
           itemBuilder: (_) => [
             ..._folderMenu(),
             const PopupMenuDivider(),
+            if (widget.backup != null)
+              const PopupMenuItem(
+                value: 'backup',
+                child: Text('Otomatik yedekleme'),
+              ),
             if (_isDesktop)
               const PopupMenuItem(
                 value: 'pair',

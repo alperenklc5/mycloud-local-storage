@@ -14,7 +14,7 @@ class FakeApi extends ApiClient {
   FakeApi() : super('http://fake', '');
 
   final calls = <String>[];
-  final Map<String, List<Entry>> tree = {
+  final Map<String, List<Entry>> folders = {
     '/': [
       _e('Arşiv', dir: true),
       _e('.Gizli', dir: true, hidden: true),
@@ -37,7 +37,7 @@ class FakeApi extends ApiClient {
 
   @override
   Future<List<Entry>> list(String path, {bool hidden = false}) async =>
-      (tree[path] ?? []).where((e) => hidden || !e.hidden).toList();
+      (folders[path] ?? []).where((e) => hidden || !e.hidden).toList();
 
   @override
   Future<String> copy(String from, String toDir) async {

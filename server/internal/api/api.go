@@ -32,6 +32,7 @@ func New(store *storage.Store, uploads *upload.Handler, th *thumbs.Service, toke
 	mux.HandleFunc("GET /api/files", s.list)
 	mux.HandleFunc("DELETE /api/files", s.delete)
 	mux.HandleFunc("POST /api/files/move", s.move)
+	mux.HandleFunc("GET /api/files/tree", s.tree)
 	mux.HandleFunc("POST /api/files/copy", s.copy)
 	mux.HandleFunc("POST /api/files/hide", s.hide)
 	mux.HandleFunc("POST /api/folders", s.mkdir)
@@ -98,6 +99,16 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// tree lists all files under a folder, for phone backup dedupe.
+func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
+	files, err := s.store.Tree(r.URL.Query().Get("path"))
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"files": files})
 }
 
 func (s *Server) copy(w http.ResponseWriter, r *http.Request) {

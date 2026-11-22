@@ -81,6 +81,10 @@ void main() {
     await waitFor(() => tm.summary.done == 5);
 
     expect(maxRunning, lessThanOrEqualTo(2));
+    // The recursive listing used by phone backup sees all of them.
+    final tree = await api.tree('/');
+    expect(tree.where((p) => p.startsWith('/Toplu/')).length, 5);
+    expect(await api.tree('/YokBoyleKlasor'), isEmpty);
     final listed = await api.list('/Toplu');
     expect(listed.map((e) => e.name).toSet(), {
       'foto0.jpg',
