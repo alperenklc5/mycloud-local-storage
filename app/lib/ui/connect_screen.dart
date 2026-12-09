@@ -9,7 +9,10 @@ import 'pair.dart';
 class ConnectScreen extends StatefulWidget {
   final String initialUrl;
   final String initialToken;
-  final void Function(String url, String token) onConnected;
+
+  /// Called with the addresses (best first), token and server id.
+  final void Function(List<String> urls, String token, String serverId)
+  onConnected;
 
   const ConnectScreen({
     super.key,
@@ -28,18 +31,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _busy = false;
   String? _error;
 
-  Future<void> _connect() async {
+  Future<void> _connect({List<String> alternatives = const []}) async {
     setState(() {
       _busy = true;
       _error = null;
     });
-    final url = _url.text.trim();
+    var url = _url.text.trim();
+    if (url.isNotEmpty && !url.startsWith('http')) url = 'http://$url';
     final token = _token.text.trim();
-    final api = ApiClient(url, token);
+    final api = ApiClient(url, token, alternatives: alternatives);
     try {
-      await api.health();
+      if (!await api.reselect()) {
+        throw ApiException(0, 'adres(ler) cevap vermedi');
+      }
       await api.list('/'); // also checks the token
-      widget.onConnected(url, token);
+      widget.onConnected(
+        api.candidates.map((u) => u.toString()).toList(),
+        token,
+        api.serverId ?? '',
+      );
     } catch (e) {
       setState(() => _error = e.toString());
     } finally {
@@ -49,13 +59,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _scan() async {
-    final res = await Navigator.of(context).push<(String, String)>(
-      MaterialPageRoute(builder: (_) => const ScanPairPage()),
-    );
+    final res = await Navigator.of(
+      context,
+    ).push<PairInfo>(MaterialPageRoute(builder: (_) => const ScanPairPage()));
     if (res == null) return;
-    _url.text = res.$1;
-    _token.text = res.$2;
-    await _connect();
+    _url.text = res.urls.first;
+    _token.text = res.token;
+    await _connect(alternatives: res.urls.skip(1).toList());
   }
 
   bool get _hasCamera => Platform.isAndroid || Platform.isIOS;
@@ -104,7 +114,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Sunucu adresi',
                     hintText: 'http://100.x.x.x:8080',
-                    helperText: 'Tailscale IP\'si veya localhost',
+                    helperText:
+                        'Ev ağı veya Tailscale adresi (ör. 100.x.x.x:8080)',
                     border: OutlineInputBorder(),
                   ),
                   keyboardType: TextInputType.url,

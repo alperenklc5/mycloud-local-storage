@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"sort"
+
 	"os"
 	"time"
 
@@ -21,13 +24,18 @@ type Server struct {
 	uploads *upload.Handler
 	thumbs  *thumbs.Service
 	token   string
+	id      string
 }
 
-func New(store *storage.Store, uploads *upload.Handler, th *thumbs.Service, token string) http.Handler {
-	s := &Server{store: store, uploads: uploads, thumbs: th, token: token}
+// New builds the HTTP handler. serverID is a random, stable id that /api/health
+// reports, so apps can check they reached this server before sending the
+// token to an address.
+func New(store *storage.Store, uploads *upload.Handler, th *thumbs.Service, token, serverID string) http.Handler {
+	s := &Server{store: store, uploads: uploads, thumbs: th, token: token, id: serverID}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/info", s.info)
 
 	mux.HandleFunc("GET /api/files", s.list)
 	mux.HandleFunc("DELETE /api/files", s.delete)
@@ -68,7 +76,55 @@ func (s *Server) auth(next http.Handler) http.Handler {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": 2})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": 2, "id": s.id})
+}
+
+// info tells the app every address this server can be reached at (home
+// network and Tailscale), so it can switch between them by itself.
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
+	_, port, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		port = "80"
+	}
+	urls := []string{}
+	for _, ip := range localIPs() {
+		urls = append(urls, "http://"+net.JoinHostPort(ip.String(), port))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": s.id, "urls": urls})
+}
+
+// localIPs lists the machine's IPv4 addresses, home network first,
+// then Tailscale (100.64.0.0/10), then anything else.
+func localIPs() []net.IP {
+	addrs, _ := net.InterfaceAddrs()
+	tailnet := &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+	rank := func(ip net.IP) int {
+		switch {
+		case ip.IsPrivate():
+			return 0
+		case tailnet.Contains(ip):
+			return 1
+		}
+		return 2
+	}
+	var ips []net.IP
+	for _, a := range addrs {
+		n, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := n.IP.To4()
+		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		// Container bridges are not reachable from other devices.
+		if ip[0] == 172 && ip[1] == 17 {
+			continue
+		}
+		ips = append(ips, ip)
+	}
+	sort.SliceStable(ips, func(i, j int) bool { return rank(ips[i]) < rank(ips[j]) })
+	return ips
 }
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {

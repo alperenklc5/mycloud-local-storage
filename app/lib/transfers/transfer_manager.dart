@@ -347,6 +347,8 @@ class TransferManager extends ChangeNotifier {
       } else {
         t.attempts++;
         t.error = _describe(e);
+        // Maybe we left home: look for the server on another address.
+        unawaited(api.reselect());
         if (t.attempts < _maxAttempts) {
           // Network hiccup: wait a bit, then go back to the queue.
           t.status = TransferStatus.paused;
@@ -436,12 +438,14 @@ class TransferManager extends ChangeNotifier {
     }
     final loc = resp.headers.value('location');
     if (loc == null) throw HttpException('no Location header');
-    return api.baseUrl.resolve(loc).toString();
+    // Keep only the path: the same upload can be resumed over another
+    // address of the server (home network or Tailscale).
+    return Uri.parse(loc).path;
   }
 
   /// Bytes the server already has, or -1 if the upload no longer exists.
   Future<int> _tusOffset(_Job job, String url) async {
-    final req = await job.http.headUrl(Uri.parse(url));
+    final req = await job.http.headUrl(_uploadUri(url));
     api.authHeaders.forEach(req.headers.set);
     req.headers.set('Tus-Resumable', '1.0.0');
     final resp = await req.close();
@@ -454,7 +458,7 @@ class TransferManager extends ChangeNotifier {
   }
 
   Future<int> _tusPatch(_Job job, Transfer t, File file, int offset) async {
-    final req = await job.http.openUrl('PATCH', Uri.parse(t.uploadUrl!));
+    final req = await job.http.openUrl('PATCH', _uploadUri(t.uploadUrl!));
     api.authHeaders.forEach(req.headers.set);
     req.headers
       ..set('Tus-Resumable', '1.0.0')
@@ -493,10 +497,14 @@ class TransferManager extends ChangeNotifier {
     return int.parse(resp.headers.value('upload-offset') ?? '$sent');
   }
 
+  /// Upload URL on the address in use now. Older entries stored a full URL;
+  /// only their path is used.
+  Uri _uploadUri(String stored) => api.baseUrl.resolve(Uri.parse(stored).path);
+
   void _deleteUpload(String url) async {
     final http = HttpClient();
     try {
-      final req = await http.deleteUrl(Uri.parse(url));
+      final req = await http.deleteUrl(_uploadUri(url));
       api.authHeaders.forEach(req.headers.set);
       req.headers.set('Tus-Resumable', '1.0.0');
       await (await req.close()).drain<void>();

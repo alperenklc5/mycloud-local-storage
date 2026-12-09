@@ -50,7 +50,7 @@ class ThumbCache {
 
   String _key(Entry e, bool preview) {
     final raw =
-        '${api.baseUrl}|${e.path}|${e.size}|'
+        '${api.cacheKey}|${e.path}|${e.size}|'
         '${e.modTime.millisecondsSinceEpoch}|${preview ? 'p' : 't'}';
     return sha1.convert(utf8.encode(raw)).toString();
   }

@@ -43,7 +43,7 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(store, up, th, token))
+	srv := httptest.NewServer(New(store, up, th, token, "test-id"))
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, store: store, dir: dir}
 }
@@ -280,5 +280,36 @@ func TestCopyAndHideEndpoints(t *testing.T) {
 	json.NewDecoder(e.do(t, "GET", "/api/files?path=/&hidden=1", nil, nil).Body).Decode(&list)
 	if len(list.Entries) != 2 {
 		t.Fatalf("hidden=1 should include it: %+v", list.Entries)
+	}
+}
+
+func TestHealthIDAndInfo(t *testing.T) {
+	e := setup(t)
+	resp, _ := http.Get(e.srv.URL + "/api/health")
+	var h struct {
+		OK bool
+		ID string
+	}
+	json.NewDecoder(resp.Body).Decode(&h)
+	if !h.OK || h.ID != "test-id" {
+		t.Fatalf("health: %+v", h)
+	}
+
+	if resp, _ := http.Get(e.srv.URL + "/api/info"); resp.StatusCode != 401 {
+		t.Fatalf("info must need the token, got %d", resp.StatusCode)
+	}
+	var info struct {
+		ID   string
+		URLs []string
+	}
+	json.NewDecoder(e.do(t, "GET", "/api/info", nil, nil).Body).Decode(&info)
+	if info.ID != "test-id" {
+		t.Fatalf("info id: %q", info.ID)
+	}
+	_, port, _ := strings.Cut(strings.TrimPrefix(e.srv.URL, "http://"), ":")
+	for _, u := range info.URLs {
+		if !strings.HasSuffix(u, ":"+port) || strings.Contains(u, "127.0.0.1") {
+			t.Errorf("bad url %q", u)
+		}
 	}
 }

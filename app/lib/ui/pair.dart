@@ -2,26 +2,45 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-/// Pairing a phone: the desktop app shows a QR code holding the server
-/// address and token, the phone scans it. Typing a long token on a phone
-/// keyboard is no fun.
-String pairCode(String url, String token) => Uri(
+// Pairing a phone: the desktop app shows a QR code holding the server
+// addresses and token, the phone scans it. Typing a long token on a phone
+// keyboard is no fun.
+
+/// What a pairing QR code carries.
+class PairInfo {
+  final List<String> urls; // best first
+  final String token;
+  const PairInfo(this.urls, this.token);
+}
+
+String pairCode(List<String> urls, String token) => Uri(
   scheme: 'mycloud',
   host: 'connect',
-  queryParameters: {'url': url, 'token': token},
+  queryParameters: {
+    'url': urls.first,
+    if (urls.length > 1) 'alt': urls.skip(1).join(','),
+    'token': token,
+  },
 ).toString();
 
-/// Returns (url, token) for a valid pairing code, otherwise null.
-(String, String)? parsePairCode(String raw) {
+/// Returns the addresses and token of a valid pairing code, otherwise null.
+PairInfo? parsePairCode(String raw) {
   final u = Uri.tryParse(raw.trim());
   if (u == null || u.scheme != 'mycloud' || u.host != 'connect') return null;
   final url = u.queryParameters['url'];
   final token = u.queryParameters['token'];
   if (url == null || token == null || !url.startsWith('http')) return null;
-  return (url, token);
+  final alt = (u.queryParameters['alt'] ?? '')
+      .split(',')
+      .where((a) => a.startsWith('http'));
+  return PairInfo([url, ...alt], token);
 }
 
-Future<void> showPairDialog(BuildContext context, String url, String token) {
+Future<void> showPairDialog(
+  BuildContext context,
+  List<String> urls,
+  String token,
+) {
   return showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -35,7 +54,7 @@ Future<void> showPairDialog(BuildContext context, String url, String token) {
               color: Colors.white,
               padding: const EdgeInsets.all(12),
               child: QrImageView(
-                data: pairCode(url, token),
+                data: pairCode(urls, token),
                 size: 260,
                 backgroundColor: Colors.white,
               ),
@@ -48,7 +67,11 @@ Future<void> showPairDialog(BuildContext context, String url, String token) {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
-            SelectableText(url, style: Theme.of(ctx).textTheme.bodySmall),
+            SelectableText(
+              urls.join('\n'),
+              textAlign: TextAlign.center,
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
           ],
         ),
       ),

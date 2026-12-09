@@ -106,9 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // Phone backup: check for new photos on start and whenever the app
     // comes back to the foreground (at most every 15 minutes).
     widget.backup?.maybeRun();
-    _lifecycle = AppLifecycleListener(
-      onResume: () => widget.backup?.maybeRun(),
-    );
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
     // Refresh the listing when uploads into the current folder finish,
     // batched so 50 photos cause a few refreshes, not 50.
     _sub = tm.completed.listen((t) {
@@ -755,6 +753,15 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Back in the foreground: the network may have changed (left home,
+  /// came back), so pick the best address again and refresh.
+  Future<void> _onResume() async {
+    await api.reselect();
+    if (mounted) setState(() {});
+    await _load(quiet: true);
+    widget.backup?.maybeRun();
+  }
+
   void _openBackup() {
     final b = widget.backup;
     if (b == null) return;
@@ -811,12 +818,24 @@ class _HomeScreenState extends State<HomeScreen> {
             } else if (v == 'backup') {
               _openBackup();
             } else if (v == 'pair') {
-              showPairDialog(context, api.baseUrl.toString(), api.token);
+              showPairDialog(
+                context,
+                api.candidates.map((u) => u.toString()).toList(),
+                api.token,
+              );
             } else if (v is _Act) {
               _do(v, const []);
             }
           },
           itemBuilder: (_) => [
+            PopupMenuItem(
+              enabled: false,
+              height: 32,
+              child: Text(
+                'Bağlantı: ${api.connectionLabel}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
             ..._folderMenu(),
             const PopupMenuDivider(),
             if (widget.backup != null)

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -42,18 +43,36 @@ class _MyCloudAppState extends State<MyCloudApp> {
 
   Future<void> _init() async {
     _prefs = await SharedPreferences.getInstance();
-    final url = _prefs!.getString('serverUrl');
+    final legacy = _prefs!.getString('serverUrl');
+    final urls = _prefs!.getStringList('serverUrls') ?? [?legacy];
     final token = _prefs!.getString('token') ?? '';
-    if (url != null) await _connect(url, token, save: false);
+    final id = _prefs!.getString('serverId');
+    if (urls.isNotEmpty) {
+      await _connect(urls, token, id, save: false);
+    }
     setState(() => _ready = true);
   }
 
-  Future<void> _connect(String url, String token, {bool save = true}) async {
+  Future<void> _connect(
+    List<String> urls,
+    String token,
+    String? serverId, {
+    bool save = true,
+  }) async {
+    final api = ApiClient(
+      urls.first,
+      token,
+      alternatives: urls.skip(1).toList(),
+      serverId: (serverId?.isEmpty ?? true) ? null : serverId,
+    );
+    // Pick home network or Tailscale, whichever answers as this server.
+    // Offline is fine: the app shows the error and transfers retry.
+    await api.reselect();
     if (save) {
-      await _prefs!.setString('serverUrl', url);
       await _prefs!.setString('token', token);
+      await _saveAddresses(api);
     }
-    final api = ApiClient(url, token);
+    unawaited(_learnAddresses(api));
     final dir = await getApplicationSupportDirectory();
     final tmp = await getTemporaryDirectory();
     final tm = await TransferManager.load(
@@ -71,11 +90,40 @@ class _MyCloudAppState extends State<MyCloudApp> {
     });
   }
 
+  Future<void> _saveAddresses(ApiClient api) async {
+    await _prefs!.setStringList(
+      'serverUrls',
+      api.candidates.map((u) => u.toString()).toList(),
+    );
+    if (api.serverId != null) {
+      await _prefs!.setString('serverId', api.serverId!);
+    }
+  }
+
+  /// Asks the server for all its addresses, so a phone paired at home also
+  /// knows the Tailscale one (and the other way round).
+  Future<void> _learnAddresses(ApiClient api) async {
+    try {
+      final more = await api.serverUrls();
+      api.setCandidates(
+        ApiClient.orderUrls([
+          ...api.candidates.map((u) => u.toString()),
+          ...more,
+        ]),
+      );
+      await _saveAddresses(api);
+    } catch (_) {
+      // Offline or old server: keep what we have.
+    }
+  }
+
   Future<void> _disconnect() async {
     _transfers?.pauseAll();
     _transfers?.dispose();
     _api?.close();
     await _prefs!.remove('serverUrl');
+    await _prefs!.remove('serverUrls');
+    await _prefs!.remove('serverId');
     setState(() {
       _api = null;
       _transfers = null;
@@ -99,7 +147,7 @@ class _MyCloudAppState extends State<MyCloudApp> {
           : _api == null
           ? ConnectScreen(
               initialToken: _prefs?.getString('token') ?? '',
-              onConnected: (url, token) => _connect(url, token),
+              onConnected: (urls, token, id) => _connect(urls, token, id),
             )
           : HomeScreen(
               key: ValueKey(_api),

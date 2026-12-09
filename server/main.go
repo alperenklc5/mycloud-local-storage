@@ -14,6 +14,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -21,6 +23,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -60,13 +63,18 @@ func main() {
 		th.Warm(clientPath)
 	}
 
+	serverID, err := loadOrCreateID(filepath.Join(dataDir, "server-id"))
+	if err != nil {
+		fatal("server id", err)
+	}
+
 	if token == "" {
 		slog.Warn("MYCLOUD_TOKEN is empty: the API is open to anyone who can reach it")
 	}
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.New(store, uploads, th, token),
+		Handler:           api.New(store, uploads, th, token, serverID),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		// No Read/WriteTimeout: large uploads and downloads can take hours.
@@ -105,6 +113,22 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	srv.Shutdown(shutdownCtx)
+}
+
+// loadOrCreateID returns this server's random id, creating it on first start.
+func loadOrCreateID(file string) (string, error) {
+	if b, err := os.ReadFile(file); err == nil && len(strings.TrimSpace(string(b))) >= 16 {
+		return strings.TrimSpace(string(b)), nil
+	}
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(buf)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return "", err
+	}
+	return id, os.WriteFile(file, []byte(id+"\n"), 0o644)
 }
 
 func env(key, def string) string {

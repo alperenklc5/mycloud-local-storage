@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -58,14 +59,90 @@ class ApiException implements Exception {
 }
 
 /// Thin wrapper around the MyCloud v2 HTTP API.
+///
+/// A server can have several addresses (home network, Tailscale). The
+/// client uses the best one that answers and moves to another when a
+/// request cannot reach the server.
 class ApiClient {
-  final Uri baseUrl;
+  /// Addresses of this server, best first (home network, then Tailscale).
+  List<Uri> candidates;
+
+  /// The address in use right now.
+  Uri baseUrl;
+
   final String token;
+
+  /// Random id the server reports in /api/health (no token needed). An
+  /// address is used only if it reports this id, so the token is never sent
+  /// to some other device that has the same address on another network.
+  String? serverId;
+
   final HttpClient _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8);
+  Future<bool>? _reselecting;
 
-  ApiClient(String base, this.token)
-    : baseUrl = Uri.parse(base.endsWith('/') ? base : '$base/');
+  ApiClient(
+    String base,
+    this.token, {
+    List<String> alternatives = const [],
+    this.serverId,
+  }) : candidates = _dedupe([base, ...alternatives]),
+       baseUrl = _norm(base);
+
+  static Uri _norm(String s) => Uri.parse(s.endsWith('/') ? s : '$s/');
+
+  static List<Uri> _dedupe(Iterable<String> urls) {
+    final seen = <String>{};
+    return [
+      for (final u in urls.map(_norm))
+        if (seen.add(u.toString())) u,
+    ];
+  }
+
+  /// Replaces the known addresses, keeping the current one if listed.
+  void setCandidates(List<String> urls) {
+    if (urls.isEmpty) return;
+    candidates = _dedupe(urls);
+    if (!candidates.contains(baseUrl)) baseUrl = candidates.first;
+  }
+
+  /// Orders addresses: home network first (fastest), then Tailscale
+  /// (100.64.0.0/10), then anything else. Keeps the order within a group.
+  static List<String> orderUrls(Iterable<String> urls) {
+    int rank(String u) {
+      final host = Uri.tryParse(u)?.host ?? '';
+      final p = host.split('.').map(int.tryParse).toList();
+      if (p.length != 4 || p.contains(null)) return 2;
+      final (a, b) = (p[0]!, p[1]!);
+      if (a == 192 && b == 168 || a == 10 || a == 172 && b >= 16 && b < 32) {
+        return 0;
+      }
+      if (a == 100 && b >= 64 && b < 128) return 1;
+      return 2;
+    }
+
+    final list = _dedupe(urls).map((u) => u.toString()).toList();
+    final ranked = [for (var i = 0; i < list.length; i++) (rank(list[i]), i)];
+    ranked.sort((x, y) => x.$1 != y.$1 ? x.$1 - y.$1 : x.$2 - y.$2);
+    return [for (final r in ranked) list[r.$2]];
+  }
+
+  /// "Ev ağı" / "Tailscale" / the host, for showing the connection.
+  String get connectionLabel {
+    final host = baseUrl.host;
+    final p = host.split('.').map(int.tryParse).toList();
+    if (p.length == 4 && !p.contains(null)) {
+      final (a, b) = (p[0]!, p[1]!);
+      if (a == 100 && b >= 64 && b < 128) return 'Tailscale ($host)';
+      if (a == 192 && b == 168 || a == 10 || a == 172 && b >= 16 && b < 32) {
+        return 'Ev ağı ($host)';
+      }
+    }
+    return host;
+  }
+
+  /// Key that stays the same for this server whatever address is used.
+  String get cacheKey => serverId ?? token;
 
   Map<String, String> get authHeaders =>
       token.isEmpty ? {} : {'Authorization': 'Bearer $token'};
@@ -73,8 +150,60 @@ class ApiClient {
   Uri uri(String path, [Map<String, String>? query]) =>
       baseUrl.resolve(path).replace(queryParameters: query);
 
-  Future<void> health() async {
-    await _send('GET', 'api/health');
+  /// The id [base] reports, or null if it does not answer in time.
+  /// Sends no token.
+  static Future<String?> probe(
+    Uri base, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    final c = HttpClient()..connectionTimeout = timeout;
+    try {
+      final req = await c.getUrl(base.resolve('api/health')).timeout(timeout);
+      final resp = await req.close().timeout(timeout);
+      final body = await utf8.decodeStream(resp).timeout(timeout);
+      if (resp.statusCode != 200) return null;
+      final j = jsonDecode(body);
+      if (j is! Map || j['ok'] != true) return null;
+      return j['id'] as String? ?? '';
+    } catch (_) {
+      return null;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  /// Switches to the best address that answers as this server.
+  /// Returns false when none does (offline, or server down).
+  Future<bool> reselect() => _reselecting ??= _reselect().whenComplete(() {
+    _reselecting = null; // block body: do not return the future itself
+  });
+
+  Future<bool> _reselect() async {
+    final ids = await Future.wait(candidates.map((c) => probe(c)));
+    for (var i = 0; i < candidates.length; i++) {
+      final id = ids[i];
+      if (id == null) continue;
+      final known = serverId;
+      if (known != null && known.isNotEmpty && id != known) continue;
+      if (known == null || known.isEmpty) serverId = id;
+      baseUrl = candidates[i];
+      return true;
+    }
+    return false;
+  }
+
+  /// Checks the server is up; returns its id.
+  Future<String> health() async {
+    final body = await _send('GET', 'api/health');
+    final id = jsonDecode(body)['id'] as String? ?? '';
+    if (serverId == null || serverId!.isEmpty) serverId = id;
+    return id;
+  }
+
+  /// All addresses the server says it can be reached at.
+  Future<List<String>> serverUrls() async {
+    final body = await _send('GET', 'api/info');
+    return (jsonDecode(body)['urls'] as List).cast<String>();
   }
 
   Future<List<Entry>> list(String path, {bool hidden = false}) async {
@@ -135,7 +264,13 @@ class ApiClient {
 
   /// Downloads a URL into [dest] (with auth). Returns the HTTP status.
   Future<int> fetchToFile(Uri url, File dest) async {
-    final req = await _http.getUrl(url);
+    final HttpClientRequest req;
+    try {
+      req = await _http.getUrl(url);
+    } on SocketException {
+      unawaited(reselect()); // next attempt may use another address
+      rethrow;
+    }
     authHeaders.forEach(req.headers.set);
     final resp = await req.close();
     if (resp.statusCode != 200) {
@@ -155,7 +290,23 @@ class ApiClient {
     return 200;
   }
 
+  /// Sends a request; when the server cannot be reached, looks for another
+  /// working address and tries once more.
   Future<String> _send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? json,
+  }) async {
+    try {
+      return await _sendOnce(method, path, query: query, json: json);
+    } on ApiException catch (e) {
+      if (e.status != 0 || !await reselect()) rethrow;
+      return _sendOnce(method, path, query: query, json: json);
+    }
+  }
+
+  Future<String> _sendOnce(
     String method,
     String path, {
     Map<String, String>? query,
