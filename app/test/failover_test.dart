@@ -78,7 +78,7 @@ void main() {
   );
 
   test('an address answering as another server is not used', () async {
-    // Like 192.168.1.127 in a café being some other device.
+    // Like 192.168.1.50 in a café being some other device.
     final api = ApiClient(a, token, serverId: 'baska-bir-sunucu');
     expect(await api.reselect(), isFalse);
     api.close();
@@ -119,19 +119,19 @@ void main() {
   test('home network addresses come before Tailscale', () {
     expect(
       ApiClient.orderUrls([
-        'http://100.87.71.71:8080',
+        'http://100.101.102.103:8080',
         'http://example.com:8080',
-        'http://192.168.1.127:8080',
+        'http://192.168.1.50:8080',
       ]),
       [
-        'http://192.168.1.127:8080/',
-        'http://100.87.71.71:8080/',
+        'http://192.168.1.50:8080/',
+        'http://100.101.102.103:8080/',
         'http://example.com:8080/',
       ],
     );
     expect(
-      ApiClient('http://100.87.71.71:8080', 't').connectionLabel,
-      'Tailscale (100.87.71.71)',
+      ApiClient('http://100.101.102.103:8080', 't').connectionLabel,
+      'Tailscale (100.101.102.103)',
     );
   });
 }

@@ -1,119 +1,109 @@
-# MyCloud - Kişisel Yerel Bulut Sunucusu
-<p align="center">
-  <h3>💻 Masaüstü Görünümü</h3>
-</p>
-<table align="center">
-  <tr>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/f0e5db84-2ce3-4aa0-aa0a-f18590789769" width="400" alt="Masaüstü Ekranı 1">
-    </td>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/e402713d-5995-42c6-a66c-aae1c0112c45" width="400" alt="Masaüstü Ekranı 2">
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/17ef8f7d-be2b-40a3-abb3-be8ec3b1e54c" width="400" alt="Masaüstü Ekranı 3">
-    </td>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/607fef80-95fd-47b2-9720-33ff744b6132" width="400" alt="Masaüstü Ekranı 4">
-    </td>
-  </tr>
-</table>
+# MyCloud - Kişisel Bulut Sunucusu
 
-<br>
-<hr>
-<br>
+Eski bir bilgisayarı kişisel buluta çeviren, masaüstü (Linux, Windows) ve
+Android uygulaması olan bir proje. Sunucu evde çalışır; uygulamalar ev
+ağından ya da [Tailscale](https://tailscale.com) ile her yerden bağlanır.
 
-<p align="center">
-<p align="center">
-  <h3>📱 Mobil Görünüm (Capacitor)</h3>
-</p>
-<table align="center">
-  <tr>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/0ccdd157-025b-4ef9-a6f6-6ab7351fcf54" width="250" alt="Mobil Ekran 1">
-    </td>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/68787753-3076-4777-b459-ff9b8691593e" width="250" alt="Mobil Ekran 2">
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/f617f17f-8be1-4aa1-9946-aa690d4d64b7" width="250" alt="Mobil Sync 1">
-    </td>
-    <td align="center" valign="middle">
-      <img src="https://github.com/user-attachments/assets/34ba67c7-dda6-4788-bf1a-ea90d5c28b65" width="250" alt="Mobil Sync 2">
-    </td>
-  </tr>
-</table>
+**v2**, ilk sürümün (Node.js + Electron) baştan yazılmış halidir:
 
-<br>
-<hr>
-Bu proje, atıl durumdaki eski bir bilgisayara Ubuntu Server kurularak geliştirilmiş kişisel bir bulut depolama uygulamasıdır. Temel amacı, uzaktan erişim sağlayarak (Tailscale vb. araçlarla) dosya yükleme, indirme, klasör yönetimi ve mobil cihazlardan otomatik yedekleme yapmaktır.
+| | v1 | v2 |
+|---|---|---|
+| Sunucu | Node.js + Express, pm2 | Go, tek dosya, systemd |
+| Boşta RAM | ~120 MB | ~6 MB |
+| Uygulama | Electron / Capacitor (tarayıcı) | Flutter (yerel uygulama) |
+| Büyük yükleme | 5 MB parçalar | [tus](https://tus.io): kopan yükleme kaldığı yerden devam eder |
 
-Proje geliştirilirken donanım ve ağ kısıtlamalarından kaynaklı çeşitli sorunlarla karşılaşılmış ve bu sorunlar backend tarafında uygulanan çözümlerle giderilmiştir.
+## Özellikler
 
-## Karşılaşılan Sorunlar ve Çözümler
+- **Aktarımlar paneli:** Tüm yükleme ve indirmeler tek yerde: dosya başına ilerleme, hız, kalan süre, duraklat/sürdür/iptal. Aynı anda en fazla 3 dosya aktarılır. Kuyruk uygulama kapanınca da korunur.
+- **Fotoğraf ve video:** Thumbnail'li ızgara, yakınlaştırmalı görüntüleyici (telefon fotoğraflarının EXIF yönü uygulanır), ileri sarılabilen video oynatma.
+- **Dosya yönetimi:** Çoklu seçim (Ctrl/Shift+tık, telefonda uzun basma), sağ tık menüsü, kopyala/kes/yapıştır, gizleme, yeniden adlandırma, sürükle-bırak ile yükleme, klavye kısayolları.
+- **Telefon yedekleme:** Yeni fotoğraf ve videolar telefondaki klasör yapısıyla `/Telefon_Yedekleri` altına yedeklenir. Daha önce yüklenenler tekrar gönderilmez.
+- **Ev ağı / Tailscale geçişi:** Uygulama evdeyken ev ağını, dışarıdayken Tailscale'i kendisi seçer. Bir adrese token göndermeden önce karşıdakinin gerçekten senin sunucun olduğunu doğrular.
+- **QR ile eşleştirme:** Telefon, masaüstü uygulamasının gösterdiği QR kodu okutarak bağlanır.
 
-### 1. Video Yükleme ve Oynatma Darboğazı (HLS & FFmpeg)
-**Sorun:** Telefonlarla çekilen yüksek çözünürlüklü (4K/1080p) ve yüksek boyutlu MP4/MOV videolar, doğrudan sunucudan telefona çekilmeye çalışıldığında ev internetinin yükleme (upload) hızını tıkayarak videoların çok geç açılmasına veya hiç oynatılamamasına neden oluyordu.
-**Çözüm:** Backend'de fluent-ffmpeg kütüphanesi kullanıldı. Yüklenen videolar arka planda web formatına (720p ve 2000k bitrate) dönüştürülüp 2 saniyelik .ts parçalarına (HLS formatı) bölündü. Frontend tarafında hls.js kullanılarak, videoların tamamının inmesi beklenmeden sadece ilk birkaç saniyelik parçalar indirilip anında oynatılması sağlandı.
+## Kurulum
 
-### 2. Sunucu Kilitlenme Sorunu (İşlem Kuyruğu)
-**Sorun:** Klasördeki mevcut videolar topluca dönüştürülmek istendiğinde veya aynı anda birden fazla video yüklendiğinde, FFmpeg hepsini aynı anda işlemeye çalışarak eski bilgisayarın işlemci ve RAM'ini %100'e çıkarıyor ve sistemin çökmesine neden oluyordu.
-**Çözüm:** İşlemlerin aynı anda değil, sırayla yapılmasını sağlayan asenkron bir kuyruk (queue) sistemi yazıldı. async/await yapısı kullanılarak, bir videonun dönüşümü %100 bitmeden diğerine geçilmesi engellendi. Ayrıca sunucu yeniden başlarsa diye, daha önce dönüştürülmüş videoları kontrol edip atlayan bir yapı kuruldu.
+Hazır dosyalar her sürümde [Releases](https://github.com/alperenklc5/mycloud-local-storage/releases) sayfasına otomatik olarak eklenir.
 
-### 3. Büyük Dosya Yüklemeleri (Chunk Upload)
-**Sorun:** Gigabaytlarca büyüklükteki dosyaları tek seferde HTTP üzerinden yüklemeye çalışmak bağlantı kopmalarına ve bellek sorunlarına yol açıyordu.
-**Çözüm:** Dosyalar frontend tarafında 5 MB'lık parçalara (chunk) bölündü. Backend bu parçaları sırayla alıp fs.createWriteStream ile diskte tekrar birleştirerek dosya yükleme işlemini daha stabil hale getirdi.
+### Linux (masaüstü uygulaması)
 
-### 4. Klasör Yüklenme Hızı (Thumbnail Optimizasyonu)
-**Sorun:** Klasör içindeki yüksek çözünürlüklü fotoğrafların tam boyutta listelenmesi arayüzü yavaşlatıyordu.
-**Çözüm:** sharp kütüphanesi kullanılarak, yüklenen resimlerin 300px boyutunda düşük kaliteli WebP versiyonları (thumbnail) arka planda otomatik olarak oluşturuldu.
+```bash
+curl -fsSL https://raw.githubusercontent.com/alperenklc5/mycloud-local-storage/main/install.sh | bash
+```
 
-## Kullanılan Teknolojiler
-* **Node.js & Express:** Backend sunucusu ve API endpointleri için.
-* **Fluent-FFmpeg:** Video dönüştürme ve HLS parçalama işlemleri için.
-* **Sharp:** Görsel optimizasyonu ve küçük resim (thumbnail) üretimi için.
-* **Socket.io:** Arka planda devam eden uzun video dönüştürme işlemlerinin yüzdesini frontend'e canlı olarak aktarmak için.
-* **React & TypeScript:** Kullanıcı arayüzü için.
-* **Hls.js:** HLS formatındaki video parçalarını tarayıcıda oynatabilmek için.
-* **Capacitor:** Mobil cihazın yerel depolamasına erişip, sadece yeni fotoğrafları bularak sunucuya otomatik yedekleyen (sync) mobil uyumluluk için.
-* **PM2:** Sunucu kodlarının arka planda sürekli çalışması ve hata durumunda yeniden başlatılması için.
+Uygulamayı sadece kendi kullanıcın için kurar (`~/.local/share/mycloud-app`), uygulama menüsüne kısayol ekler. Eksik sistem kütüphanesi (GTK 3, libmpv) varsa apt, dnf, pacman veya zypper ile kurmak için izin ister. Güncellemek için aynı komutu tekrar çalıştırman yeterli. Kaldırmak için sonuna `-s -- --uninstall` ekle.
 
----
+64-bit Intel/AMD işlemci ve glibc 2.39+ gerekir (Ubuntu 24.04, Fedora 40, Arch ve benzeri güncel dağıtımlar).
 
-## Kurulum ve Çalıştırma
+### Windows (masaüstü uygulaması)
 
-### Backend (Sunucu) Kurulumu
-Sistemde FFmpeg yüklü olmalıdır. (Ubuntu için: `sudo apt install ffmpeg`)
+PowerShell'de:
 
-1. Backend klasörüne girip bağımlılıkları yükleyin:
-   ```bash
-   npm install
-Sunucuyu PM2 ile başlatın:
+```powershell
+irm https://raw.githubusercontent.com/alperenklc5/mycloud-local-storage/main/install.ps1 | iex
+```
 
-Bash
-pm2 start index.js
-Logları takip etmek için:
+`%LOCALAPPDATA%\Programs\MyCloud` altına kurar; Başlat menüsüne ve masaüstüne kısayol ekler. Yönetici izni gerekmez. Güncellemek için aynı komutu tekrar çalıştır.
 
-Bash
-pm2 logs
-Frontend ve Mobil Uygulama (Capacitor) Kurulumu
-Uygulamanın arayüzünü çalıştırmak ve Android için APK almak istiyorsanız:
+### Android
 
-frontend klasörüne girip bağımlılıkları yükleyin:
+Releases sayfasından `mycloud-android-arm64.apk` dosyasını telefona indirip kur. Ardından bilgisayardaki uygulamada **⋮ → Telefonu bağla (QR)** ile çıkan kodu okut.
 
-Bash
-npm install
-React projesini derleyin (Build alın):
+### Sunucu
 
-Bash
-npm run build
-Capacitor ile Android projesini güncelleyin ve Android Studio'da açın:
+Sunucu tek bir dosyadır; Node, pm2 ya da başka bir paket gerekmez. Video önizlemeleri için `ffmpeg` önerilir.
 
-Bash
-npx cap sync android
-npx cap open android
-Not: Açılan Android Studio üzerinden kendi cihazınıza doğrudan kurabilir veya "Build APK" seçeneği ile telefonunuza yükleyebilirsiniz. (Sunucu IP adresinizi .env veya App.tsx içinden kendi yerel/Tailscale IP'niz ile değiştirmeyi unutmayın!)
+```bash
+mkdir -p ~/mycloud-v2/data && cd ~/mycloud-v2
+curl -fL -o mycloud https://github.com/alperenklc5/mycloud-local-storage/releases/latest/download/mycloud-server-linux-amd64
+chmod +x mycloud
+umask 077; cat > env <<EOF
+MYCLOUD_ADDR=:8080
+MYCLOUD_DATA=$HOME/mycloud-v2/data
+MYCLOUD_TOKEN=$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')
+EOF
+```
+
+Ayarlar (`env` dosyası):
+
+| Değişken | Varsayılan | Açıklama |
+|---|---|---|
+| `MYCLOUD_ADDR` | `:8080` | Dinlenecek adres |
+| `MYCLOUD_DATA` | `./data` | Sunucu verisi (thumbnail önbelleği, yarım yüklemeler) |
+| `MYCLOUD_FILES` | `<data>/files` | Dosyaların durduğu klasör |
+| `MYCLOUD_TOKEN` | — | Erişim anahtarı; uygulamalar bununla bağlanır |
+| `MYCLOUD_LEGACY_HIDDEN` | — | v1'in `hidden.json` dosyası; oradaki klasörler gizli kalır |
+| `MYCLOUD_PREWARM` | açık | `0` ise açılışta tüm thumbnail'ler hazırlanmaz |
+
+Sürekli çalışması için bir systemd servisi örneği [server/README.md](server/README.md) içinde.
+
+## Geliştirme
+
+```
+server/   Go sunucu (sadece standart kütüphane + golang.org/x/image)
+app/      Flutter uygulaması (Linux, Windows, Android)
+install.sh, install.ps1   tek komutluk kurulum betikleri
+.github/workflows/release.yml   v* etiketinde her şeyi derleyip Release'e ekler
+backend/, frontend/   v1 (Node.js + Electron), arşiv olarak duruyor
+```
+
+```bash
+cd server && go test ./...                         # sunucu testleri
+cd server && MYCLOUD_TOKEN=dev go run .             # yerel sunucu (localhost:8080)
+cd app && flutter test                              # uygulama testleri (gerçek sunucuyu başlatır, go ve ffmpeg gerekir)
+cd app && flutter run -d linux                      # masaüstü uygulamasını çalıştır
+```
+
+Yeni bir sürüm yayınlamak için bir etiket gönder:
+
+```bash
+git tag v2.0.1 && git push origin v2.0.1
+```
+
+## v1'de karşılaşılan sorunlar ve v2'deki karşılıkları
+
+- **Büyük dosyalar ve kopan bağlantılar:** v1 dosyaları 5 MB parçalara bölüyordu. v2 tus protokolünü kullanıyor: bağlantı koparsa yükleme kaldığı yerden devam eder, sunucu yeniden başlasa bile.
+- **Eski donanımda kilitlenme:** v1'de ffmpeg işleri için bir kuyruk vardı. v2'de thumbnail ve önizleme işleri en fazla iki işçiyle sırayla yapılıyor; sunucu `nice` önceliğiyle çalışıyor.
+- **Yavaş klasör açılışı:** Thumbnail'ler diskte önbellekleniyor ve sunucu açılışta hepsini arka planda hazırlıyor. Uygulama da önizlemeleri kendi tarafında saklıyor.
+- **Video oynatma:** v2 şu an orijinal videoyu Range istekleriyle oynatıyor (anında başlar, ileri sarılabilir). v1'deki gibi 720p'ye dönüştürme ileride eklenebilir.
